@@ -27,26 +27,26 @@ public abstract class Utils {
                 field.setAccessible(true);
                 return field;
 
-            } catch (Exception e) {
-                throw new IllegalArgumentException("Cannot access field " + cls.getName());
+            } catch (NoSuchFieldException ignored) {
             }
         }
 
-        throw new IllegalArgumentException("Missing field " + cls.getName());
+        throw new IllegalArgumentException("Missing field " + fieldName + " on " + cls.getName());
 
     }
 
     public static String readFieldValue(Field field, Object obj) throws IllegalAccessException {
 
-        if(field!=null){
-
-            Object valueaa = field.get(obj);
-
-            return valueaa.toString().trim();
-
-        } else{
+        if (field == null) {
             return null;
         }
+
+        Object value = field.get(obj);
+        if (value == null) {
+            return null;
+        }
+
+        return value.toString().trim();
 
     }
 

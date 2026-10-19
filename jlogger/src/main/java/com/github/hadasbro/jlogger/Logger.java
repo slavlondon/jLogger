@@ -19,10 +19,7 @@ import java.lang.annotation.Target;
 @Retention(
         RetentionPolicy.RUNTIME
 )
-@Target({
-        ElementType.CONSTRUCTOR,
-        ElementType.METHOD
-})
+@Target(ElementType.METHOD)
 public @interface Logger {
 
     /**
@@ -37,13 +34,13 @@ public @interface Logger {
      *
      * @return boolean
      */
-    boolean includeStackTrace() default true;
+    boolean includeStackTrace() default false;
 
     /**
      * filterStackTraceToPackage
      * @return String
      */
-    String filterStackTraceToPackage() default "com.purse.wallet";
+    String filterStackTraceToPackage() default "";
 
     /**
      * logRequestTime
@@ -71,14 +68,8 @@ public @interface Logger {
     String logOnlyOnRequestValue() default "";
 
     /**
-     * Log
-     *
-     * - all actions
-     *
-     * - request
-     * - response
-     * - error/exception
-     * - trace on response/last action
+     * ALL covers request, response and error.
+     * TRACE is separate and logs the stack trace.
      */
     enum TYPE{
         ALL,
@@ -97,7 +88,7 @@ public @interface Logger {
 
     /**
      * Logger handler class
-     * @return Class<? extends LoggerHandler>
+     * @return handler class
      */
     Class<? extends LoggerHandler> loggerHandler() default DefaultLogger.class;
 

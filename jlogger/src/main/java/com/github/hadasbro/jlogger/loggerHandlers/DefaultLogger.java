@@ -56,4 +56,16 @@ public class DefaultLogger implements LoggerHandler {
 
     }
 
+    @Override
+    public void logError(Throwable error, LoggerDetails loggerDetails) {
+        logResult.append(" error: ").append(error).append(JOIN_SEPARATOR);
+    }
+
+    @Override
+    public void logTrace(LoggerDetails loggerDetails) {
+        if(!loggerDetails.getStackTrace().equals("")) {
+            logResult.append(" trace: ").append(loggerDetails.getStackTrace()).append(JOIN_SEPARATOR);
+        }
+    }
+
 }

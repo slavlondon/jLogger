@@ -44,4 +44,20 @@ public class TestOwnHandler implements LoggerHandler {
                 .append(response)
                 .append(JOIN_SEPARATOR);
     }
+
+    @Override
+    public void logError(Throwable error, LoggerDetails loggerDetails) {
+        logResult
+                .append(" error: ")
+                .append(error)
+                .append(JOIN_SEPARATOR);
+    }
+
+    @Override
+    public void logTrace(LoggerDetails loggerDetails) {
+        logResult
+                .append(" trace: ")
+                .append(loggerDetails.getStackTrace())
+                .append(JOIN_SEPARATOR);
+    }
 }

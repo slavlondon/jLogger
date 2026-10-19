@@ -1,4 +1,4 @@
-# 1.0.1-SNAPSHOT
+# 2.0.1
 
-* First - snapshot version of library
-* JLogger - I/O, Request/Response logger
+* Release prepared for Maven Central
+* I/O and request/response logging via `@Logger`, including error and trace

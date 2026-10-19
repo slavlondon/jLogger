@@ -1,10 +1,10 @@
 ## Aspect I/O Method handler
 
 
-![picture](https://img.shields.io/badge/Java-11.0.1-green)
-![picture](https://img.shields.io/badge/aspectj-1.9.2-%23FF453C.svg)
+![picture](https://img.shields.io/badge/Java-11%E2%80%9325%2B-green)
+![picture](https://img.shields.io/badge/aspectj-1.9.25-%23FF453C.svg)
 
-**Catch and handle or just log method's I/O/Exceptions**
+**Log a method's input and output**
 
 This is convinient input/output handler & logger. You can use it to handle and/or log any input and/or output from any method. You can also use this module as Request/Response logger for any controller or REST controller or any other purpose.
 
@@ -12,15 +12,54 @@ This is convinient input/output handler & logger. You can use it to handle and/o
 ![picture](/jlogger/files/jlogger.png)
 
 
+*Runs on every Java from 11 through 25, including the releases in between, and on newer JDKs. AspectJ weaving with 1.9.25 is supported through Java 25.*
+
 *Module is compatible with Spring 5, you can use it in any from your projects (not only Spring ones) but also you can use it with Spring 5 and org.springframework.http.ResponseEntity class*
 
 ---
 
 ## Install
 
-Install from sources.
+Maven:
 
-Current version is 1.0.1-SNAPSHOT. Version 1.0.1 Stable will be added to Maven Central.
+```xml
+<dependency>
+    <groupId>com.github.hadasbro</groupId>
+    <artifactId>jlogger</artifactId>
+    <version>2.0.1</version>
+</dependency>
+```
+
+Gradle:
+
+```groovy
+implementation 'com.github.hadasbro:jlogger:2.0.1'
+```
+
+```kotlin
+implementation("com.github.hadasbro:jlogger:2.0.1")
+```
+
+`@Logger` logs nothing until the aspect is applied. Use one of the setups below.
+
+Load-time weaving: add `org.aspectj:aspectjweaver:1.9.25` (optional dependency of this library; in Gradle `implementation 'org.aspectj:aspectjweaver:1.9.25'`) and start the JVM with `-javaagent` pointing at that jar. This library ships `META-INF/aop-ajc.xml`, which registers `AspectLogger`.
+
+Compile-time weaving: weave your module with `dev.aspectj:aspectj-maven-plugin` and put `com.github.hadasbro:jlogger` in `aspectLibraries`. Do not let `maven-compiler-plugin` compile the same sources afterwards, or it overwrites the woven classes.
+
+Spring: register the aspect as a bean. Spring AOP proxies Spring beans only. Static methods, private methods and self-invocation are not intercepted; use load-time or compile-time weaving for those.
+
+```java
+@Configuration
+@EnableAspectJAutoProxy
+public class JLoggerConfig {
+    @Bean
+    public AspectLogger aspectLogger() {
+        return new AspectLogger();
+    }
+}
+```
+
+Publish with `mvn deploy -P release`. In `settings.xml`, add a server with id `central` and a token from [central.sonatype.com](https://central.sonatype.com). Artifacts are signed with GPG.
 
 
 ---
@@ -49,7 +88,7 @@ class MyController{
             includeStackTrace = true,
             filterStackTraceToPackage = "com.github.hadasbro.jlogger",
             logOnlyOnRequestValue = "userId:350",
-            logTypes = {Logger.TYPE.REQUEST, Logger.TYPE.RESPONSE}
+            logTypes = {Logger.TYPE.REQUEST, Logger.TYPE.RESPONSE},
             loggerHandler = MyOwnhandler.class
     
     )
@@ -57,13 +96,13 @@ class MyController{
 }
 ```
 
-Function/method Input/Request should implement interface *LoggableRequest* or, if you use Spring Framework 5 - *ResponseEntity*
- 
-Function/method Output/Response should implement interface *LoggableResponse*;
+The method argument you want to log must implement *LoggableRequest*.
 
-Custom logger/handler should implement interface *LoggerHandler*;
+The value you want to log must implement *LoggableResponse*. A Spring `ResponseEntity` is logged when its body implements *LoggableResponse*.
 
-If you want to catch function/method Exception you should implement interface *LoggableException*;
+A custom handler must implement *LoggerHandler*.
+
+An exception thrown by the annotated method is propagated to the caller. Logging does not replace it. With `TYPE.ERROR` or `TYPE.ALL`, `logError` runs before the exception is rethrown.
 
 ---
 
@@ -80,7 +119,7 @@ If you don't specify any additional options, module will be working as a simple 
 2. logRequestTime [ default: true ] - add **request/input datetime** to log.
 	
     ```java
-    @Logger(logResponseDurationTime = true)
+    @Logger(logRequestTime = true)
     ```
 	
 3. timeZone [ default: "UTC" ] - set up timezone for request/input, to be loggeg/handled.
@@ -104,20 +143,26 @@ If you don't specify any additional options, module will be working as a simple 
 6. logOnlyOnRequestValue - handle/log input **only if** method/function contains param "param" and INPUT.param == value
         
     ```java
-    // log or handle only if Request/Input contains param userId and userId == 250, otherwise ommit
+    // log only if the request has a field userId whose value is 350
     @Logger(logOnlyOnRequestValue = "userId:350")
     ```
 
     > You can use this option to log in your REST controller request - responses conditionally, only if input contains required parameter and value*
 
-7. logTypes - handle/log only wanted actions (request, response, exception, all of them or only specific ones)
+7. logTypes - log the request, the response, the error, the stack trace, or a combination. `ALL` includes request, response and error. `TRACE` is separate, so a plain `@Logger` does not dump a stack trace.
 	
     ```java
     // log or handle request and response, input and output
     @Logger(logTypes = {Logger.TYPE.REQUEST, Logger.TYPE.RESPONSE}) 
     
     // log or handle request/input only
-    @LoggerlogTypes = Logger.TYPE.REQUEST)
+    @Logger(logTypes = Logger.TYPE.REQUEST)
+
+    // log the exception, then rethrow it
+    @Logger(logTypes = Logger.TYPE.ERROR)
+
+    // log the stack trace
+    @Logger(logTypes = Logger.TYPE.TRACE)
     ```
 
 8. loggerHandler - **declare custom handler** for all I/O action/log
@@ -162,6 +207,16 @@ If you don't specify any additional options, module will be working as a simple 
                 logResult.append(" trace: ").append(loggerDetails.getStackTrace());
             }
         }
+
+        @Override
+        public void logError(Throwable error, LoggerDetails loggerDetails) {
+            logResult.append(" error: ").append(error).append(JOIN_SEPARATOR);
+        }
+
+        @Override
+        public void logTrace(LoggerDetails loggerDetails) {
+            logResult.append(" trace: ").append(loggerDetails.getStackTrace()).append(JOIN_SEPARATOR);
+        }
     }
     ```
 
@@ -172,13 +227,13 @@ If you don't specify any additional options, module will be working as a simple 
 ## Real example
 
 This is REST controller/service logger example. 
-Request (contaigning userId == 350) and response for method *MyRestController::create* will be logged to DB automatically.
+A request whose `id` is 1, and the response of *MyRestController::create*, will be logged.
 
 
 ```java
 package org.bitbucket.slawekhaa;
 
-public class UserDto {
+public class UserDto implements LoggableRequest {
 
     public Integer id;
     public String name;
@@ -188,7 +243,7 @@ public class UserDto {
     }
 }
 
-public class Response {
+public class Response implements LoggableResponse {
 
     public Integer status;
     public String message;
@@ -214,7 +269,7 @@ class MyRestController {
         logRequestTime = true,
         includeStackTrace = true,
         filterStackTraceToPackage = "org.bitbucket.slawekhaa",
-        logOnlyOnRequestValue = "userId:350",
+        logOnlyOnRequestValue = "id:1",
         logTypes = Logger.TYPE.ALL, 
         loggerHandler = MyOwnhandler.class
 
@@ -231,26 +286,12 @@ class MyRestController {
 ```
 
 
-> Result: every request which contains parameter userId == 350 and corresponding response for service `MyRestController::test` will be catched and handled by `MyOwnhandler` and logged in to the DB including stack trace limitd to package `org.bitbucket.slawekhaa`.
+> Result: a request whose field `id` is `1`, and the response of `MyRestController::create`, are passed to `MyOwnhandler`, including a stack trace limited to package `org.bitbucket.slawekhaa`.
 
 
     2019-04-01 12:00:28 request: [id: 1, name: super user] | response: [status: 1, message: OK] | duration: 245ms | trace:  ... -> MyRestController.create()
     
 
-
-## Todo, future releases
-
-New interceptors and handler types.
-
-    enum TYPE{
-        ALL,
-        REQUEST,
-        RESPONSE,
-        ERROR,  // TODO
-        TRACE   // TODO
-    }
-
----
 
 ## Authors
 

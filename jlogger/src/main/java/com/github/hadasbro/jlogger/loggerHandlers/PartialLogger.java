@@ -30,4 +30,14 @@ public class PartialLogger implements LoggerHandler {
         LOGGER.info("response: " + response.toString() + " | " + loggerDetails);
     }
 
+    @Override
+    public void logError(Throwable error, LoggerDetails loggerDetails) {
+        LOGGER.info("error: " + error + " | " + loggerDetails);
+    }
+
+    @Override
+    public void logTrace(LoggerDetails loggerDetails) {
+        LOGGER.info("trace: " + loggerDetails.getStackTrace() + " | " + loggerDetails);
+    }
+
 }

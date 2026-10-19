@@ -14,6 +14,7 @@ import org.aspectj.lang.reflect.MethodSignature;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.time.DateTimeException;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Arrays;
@@ -62,7 +63,7 @@ public class AspectLogger {
     public void loggerLog() {}
 
     @Around("loggerLog()")
-    public Object around(ProceedingJoinPoint point) {
+    public Object around(ProceedingJoinPoint point) throws Throwable {
 
         LoggerHandler loggerHandlerInstance = null;
 
@@ -78,34 +79,26 @@ public class AspectLogger {
 
         boolean logDuration = logParams.logResponseDurationTime();
         long start = 0;
-        long duration;
         if(logDuration){
             start = System.currentTimeMillis();
         }
 
+        Logger.TYPE[] logTypes = logParams.logTypes();
+        boolean traceType = Arrays.stream(logTypes).anyMatch(el -> el == Logger.TYPE.TRACE);
 
-        // log stack trace
-        boolean logStackTrace = logParams.includeStackTrace();
-
-
-        // log request time if settled
-
-        boolean logRequestTime = logParams.logRequestTime();
-
-        if(logRequestTime) {
-            String filteredPackage = logParams.filterStackTraceToPackage();
-
-            loggerDetails.setStackTrace(getStackTrace(filteredPackage));
+        if(logParams.includeStackTrace() || traceType) {
+            loggerDetails.setStackTrace(getStackTrace(logParams.filterStackTraceToPackage()));
         }
 
         // log request time
 
-        LocalTime timeNow = null;
-
-        if(logRequestTime) {
-            String timeZone = logParams.timeZone();
-            ZoneId zone = ZoneId.of(timeZone);
-            loggerDetails.setRequestTime(LocalTime.now(zone));
+        if(logParams.logRequestTime()) {
+            try {
+                ZoneId zone = ZoneId.of(logParams.timeZone());
+                loggerDetails.setRequestTime(LocalTime.now(zone));
+            } catch (DateTimeException e) {
+                LOGGER.warning(e.toString());
+            }
         }
 
         // get log handler class
@@ -128,51 +121,41 @@ public class AspectLogger {
             ----- parse RESPONSE -----
          */
         Object jpObj = null;
+        Throwable thrown = null;
+
+        try {
+            jpObj = point.proceed();
+        } catch (Throwable throwable) {
+            thrown = throwable;
+        }
 
         /* LoggableResponse */
         LoggableResponse response = null;
 
-        try {
-
-            jpObj = point.proceed();
-
-            if(jpObj instanceof LoggableResponse){
-                response = (LoggableResponse) jpObj;
-            }
+        if(jpObj instanceof LoggableResponse){
+            response = (LoggableResponse) jpObj;
+        } else if(jpObj != null) {
 
             /*
                 exceptionally check if it is Spring5:ResponseEntity class
                 and if so, then allow logger for this class as well
              */
-            Class responseEntityClazz = null;
-
             try {
-                responseEntityClazz = Class.forName(SPRING_RESPONSE_ENTITY);
-            } catch( ClassNotFoundException e ) {
-            /* there is no ResponseEntity Class in the
-            scope so just dont consider this and continue*/
-            }
+                Class<?> responseEntityClazz = Class.forName(SPRING_RESPONSE_ENTITY);
 
-            try {
-                responseEntityClazz = Class.forName(SPRING_RESPONSE_ENTITY);
-            } catch( ClassNotFoundException e ) {
-                /* there is no ResponseEntity Class in the scope */
-            }
+                if(responseEntityClazz.isInstance(jpObj)) {
 
-            if(responseEntityClazz != null && responseEntityClazz.isInstance(jpObj)) {
+                    Object reqBody = responseEntityClazz.getMethod("getBody").invoke(jpObj);
 
-                Method getBodyMethod = responseEntityClazz.getMethod("getBody");
-
-                Object reqBody = getBodyMethod.invoke(jpObj);
-
-                if(reqBody instanceof LoggableResponse) {
-                    response = (LoggableResponse) reqBody;
+                    if(reqBody instanceof LoggableResponse) {
+                        response = (LoggableResponse) reqBody;
+                    }
                 }
-
+            } catch (ClassNotFoundException ignored) {
+                /* there is no ResponseEntity Class in the scope */
+            } catch (ReflectiveOperationException e) {
+                LOGGER.warning(e.toString());
             }
-
-        } catch (Throwable throwable) {
-            LOGGER.warning(throwable.toString());
         }
 
 
@@ -205,31 +188,24 @@ public class AspectLogger {
 
         String logOnlyOnRequestValue = logParams.logOnlyOnRequestValue();
 
-        String requiredRequestField;
-
-        String requiredRequestValue;
-
         if(!logOnlyOnRequestValue.equals("") && request != null) {
 
             String[] splitted = logOnlyOnRequestValue.split(REQUEST_VALUE_SEPARATOR);
 
             if(splitted.length == 2){
 
-                requiredRequestField = splitted[0];
-                requiredRequestValue = splitted[1];
-
                 try {
 
                     /*
                         check if request object contains required value and
-                        if not, then just return null and stop proceed
+                        if not, skip logging. The method has already run.
                      */
                     String strFieldValue = Utils.readFieldValue(
-                            Utils.getField(request.getClass(), requiredRequestField.trim()), request
+                            Utils.getField(request.getClass(), splitted[0].trim()), request
                     );
 
-                    if(strFieldValue != null && !strFieldValue.equals(requiredRequestValue.trim())) {
-                        return jpObj;
+                    if(strFieldValue != null && !strFieldValue.equals(splitted[1].trim())) {
+                        return complete(jpObj, thrown);
                     }
 
                 } catch (IllegalAccessException | IllegalArgumentException e) {
@@ -239,40 +215,55 @@ public class AspectLogger {
         }
 
 
-        // checkm request duration if needed
+        // check request duration if needed
         if(logDuration){
-            duration = System.currentTimeMillis() - start;
-            loggerDetails.setDuration(duration);
+            loggerDetails.setDuration(System.currentTimeMillis() - start);
         }
 
         // get log types, log only request, response, both of them, etc.
 
-        Logger.TYPE[] logTypes = logParams.logTypes();
-
         Predicate<Logger.TYPE> logAll = el -> el.equals(Logger.TYPE.ALL);
         Predicate<Logger.TYPE> logRequest = el -> el.equals(Logger.TYPE.REQUEST);
         Predicate<Logger.TYPE> logResponse = el -> el.equals(Logger.TYPE.RESPONSE);
+        Predicate<Logger.TYPE> logError = el -> el.equals(Logger.TYPE.ERROR);
 
-        if(loggerHandlerInstance == null) {
-            return jpObj;
-        } else{
-            loggerHandlerInstance.init();
+        if(loggerHandlerInstance != null) {
+            try {
+                loggerHandlerInstance.init();
+
+                // log request
+                if(Arrays.stream(logTypes).anyMatch(logAll.or(logRequest)) && request != null){
+                    loggerHandlerInstance.logRequest(request, loggerDetails);
+                }
+
+                // log response
+                if(Arrays.stream(logTypes).anyMatch(logAll.or(logResponse)) && response != null){
+                    loggerHandlerInstance.logResponse(response, loggerDetails);
+                }
+
+                if(Arrays.stream(logTypes).anyMatch(logAll.or(logError)) && thrown != null){
+                    loggerHandlerInstance.logError(thrown, loggerDetails);
+                }
+
+                if(traceType){
+                    loggerHandlerInstance.logTrace(loggerDetails);
+                }
+
+                loggerHandlerInstance.end();
+            } catch (Throwable handlerError) {
+                LOGGER.warning(handlerError.toString());
+            }
         }
 
-        // log request
-        if(Arrays.stream(logTypes).anyMatch(logAll.or(logRequest)) && request != null){
-            loggerHandlerInstance.logRequest(request, loggerDetails);
+        return complete(jpObj, thrown);
+
+    }
+
+    private Object complete(Object result, Throwable thrown) throws Throwable {
+        if(thrown != null) {
+            throw thrown;
         }
-
-        // log response
-        if(Arrays.stream(logTypes).anyMatch(logAll.or(logResponse)) && response != null){
-            loggerHandlerInstance.logResponse(response, loggerDetails);
-        }
-
-        loggerHandlerInstance.end();
-
-        return jpObj;
-
+        return result;
     }
 
     /**
